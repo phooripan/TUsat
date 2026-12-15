@@ -1,16 +1,21 @@
 /* main.c - STM32F429ZI OBC firmware (STM32Cube HAL + FreeRTOS)
  * Start-up: radio self-test and configuration check, then FreeRTOS with
- *   - "comm"      : owns the radio (comm.c)
- *   - "radiodemo" : step 3 test - every 4 s a 2 s carrier + beacon, echo every packet received
- * Debug output on the debug UART (see board.h) at 115200 8N1. */
+ *   - "comm"    : owns the radio, listens (comm.c) - nothing is transmitted
+ *   - "eps"     : EPS handler, every 1 s -> datapool (eps_handler.c)
+ *   - "console" : commands on the debug UART (console.c), e.g. "eps on 2"
+ * Debug output and console on the debug UART (see board.h) at 115200 8N1. */
 #include <stdio.h>
-#include <string.h>
 #include "main.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "radio_hw.h"
 #include "radio.h"
 #include "comm.h"
+#include "tc_handler.h"
+#include "console.h"
+#include "datapool.h"
+#include "debug_log.h"
+#include "eps_handler.h"
 
 UART_HandleTypeDef huart_debug;
 
@@ -20,19 +25,11 @@ static void DebugUART_Init(void);
 static void RadioSelfTest(void);
 
 static void LedTask(void *arg);
-static void RadioDemoTask(void *arg);
 
 static TaskHandle_t ledTaskHandle;
-static TaskHandle_t radioDemoTaskHandle;
 
 /* Stack sizes are in words (4 bytes each) */
 #define LED_TASK_STACK        128U
-#define RADIO_DEMO_TASK_STACK 512U
-/* DIAGNOSTIC pattern (to find the signal on the GS waterfall):
- * every BEACON_PERIOD_MS: carrier for DIAG_CARRIER_MS, then one beacon packet.
- * Set DIAG_CARRIER_MS to 0 to send beacons only. */
-#define BEACON_PERIOD_MS      4000U
-#define DIAG_CARRIER_MS       2000U
 
 int main(void)
 {
@@ -63,16 +60,28 @@ int main(void)
     // if (xTaskCreate(LedTask, "led", LED_TASK_STACK, NULL,
     //                 tskIDLE_PRIORITY + 1, &ledTaskHandle) != pdPASS)
     //     Error_Handler();
-    /* Step 3: radio send/receive service + test task. THIS TRANSMITS. */
+    /* ---- From here on: create FreeRTOS objects. ----------------------------
+     * NOTE: creating the first queue/mutex/task masks interrupts until
+     * vTaskStartScheduler() (FreeRTOS design). The HAL tick stops, so no
+     * HAL_Delay() may be called below this line. Put hardware tests above it. */
+    dbg_init();
+    datapool_init();
+
+    /* Radio service + ground command handler. The tc task transmits replies and
+     * the HK_EPS beacon every 30 s: keep the antenna / dummy load connected. */
     if (radioState == 0)
     {
-        comm_status_t cs = comm_init();
-        printf("[comm] comm_init() = %d\r\n", (int)cs);
-        if (cs == COMM_OK &&
-            xTaskCreate(RadioDemoTask, "radiodemo", RADIO_DEMO_TASK_STACK, NULL,
-                        tskIDLE_PRIORITY + 2, &radioDemoTaskHandle) != pdPASS)
-            Error_Handler();
+        const int cs = (int)comm_init();
+        printf("[comm] comm_init() = %d\r\n", cs);
+        if (cs == 0)
+        {
+            printf("[tc] tc_init() = %s\r\n", tc_init() ? "ok" : "FAILED");
+        }
     }
+
+    /* EPS handler (1 s cycle) and debug console */
+    printf("[eps] eps_handler_init() = %s\r\n", eps_handler_init() ? "ok" : "FAILED");
+    printf("[console] console_init() = %s\r\n", console_init() ? "ok" : "FAILED");
 
     vTaskStartScheduler();   /* does not return unless the heap is too small */
     Error_Handler();
@@ -105,87 +114,6 @@ static void LedTask(void *arg)
     {
         HAL_GPIO_TogglePin(LED_GPIO_PORT, LED_PIN);
         vTaskDelay(pdMS_TO_TICKS(500));
-    }
-}
-
-/* Print a packet as hex and as text (dots for non-printable bytes). */
-static void PrintPacket(const char *tag, const uint8_t *data, size_t len)
-{
-    printf("%s %u B: ", tag, (unsigned)len);
-    for (size_t i = 0; i < len; i++)
-    {
-        printf("%02X ", data[i]);
-    }
-    printf("| \"");
-    for (size_t i = 0; i < len; i++)
-    {
-        putchar((data[i] >= 0x20u && data[i] < 0x7Fu) ? data[i] : '.');
-    }
-    printf("\"\r\n");
-}
-
-static void SendAndReport(const uint8_t *data, size_t len)
-{
-    comm_stats_t st;
-    comm_status_t r = comm_send(data, len, 1000u);
-    comm_get_stats(&st);
-    PrintPacket("[comm] TX", data, len);
-    printf("[comm]    result %d, on air %lu ms (expected %lu ms), tx ok %lu / err %lu\r\n",
-           (int)r, (unsigned long)st.last_tx_ms,
-           (unsigned long)(radio_time_on_air_us(len) / 1000u),
-           (unsigned long)st.tx_ok, (unsigned long)st.tx_error);
-}
-
-/* Step 3 test: beacon every 10 s; echo back every packet received. */
-static void RadioDemoTask(void *arg)
-{
-    (void)arg;
-    uint8_t rx[COMM_MAX_PAYLOAD];
-    uint8_t tx[COMM_MAX_PAYLOAD];
-    uint32_t beaconCount = 0;
-    TickType_t nextBeacon = xTaskGetTickCount();
-
-    for (;;)
-    {
-        TickType_t now = xTaskGetTickCount();
-        if ((int32_t)(now - nextBeacon) >= 0)
-        {
-            if (DIAG_CARRIER_MS > 0U)
-            {
-                comm_status_t c = comm_send_carrier(DIAG_CARRIER_MS);
-                printf("[comm] CARRIER %u ms at ~433.5 MHz: result %d\r\n",
-                       (unsigned)DIAG_CARRIER_MS, (int)c);
-                vTaskDelay(pdMS_TO_TICKS(300));     /* short gap before the packet */
-            }
-            int n = snprintf((char *)tx, sizeof tx, "TUSAT OBC beacon #%lu",
-                             (unsigned long)beaconCount++);
-            SendAndReport(tx, (size_t)n);
-            nextBeacon += pdMS_TO_TICKS(BEACON_PERIOD_MS);
-            continue;
-        }
-
-        size_t len = 0;
-        comm_rx_info_t info;
-        uint32_t wait = (uint32_t)(nextBeacon - now) * portTICK_PERIOD_MS;
-        if (comm_receive(rx, sizeof rx, &len, &info, wait) != COMM_OK)
-        {
-            continue;                       /* timeout: time for the next beacon */
-        }
-
-        comm_stats_t st;
-        comm_get_stats(&st);
-        PrintPacket("[comm] RX", rx, len);
-        printf("[comm]    RSSI %d dBm, freq error %ld Hz | rx ok %lu, crc err %lu, dropped %lu\r\n",
-               (int)info.rssi_dbm, (long)info.freq_error_hz, (unsigned long)st.rx_ok,
-               (unsigned long)st.rx_crc_error, (unsigned long)st.rx_dropped);
-
-        /* Echo: "ECHO:" + the received bytes (cut to fit 63 bytes) */
-        static const char prefix[] = "ECHO:";
-        size_t n = sizeof prefix - 1u;
-        memcpy(tx, prefix, n);
-        size_t copy = (len < sizeof tx - n) ? len : sizeof tx - n;
-        memcpy(tx + n, rx, copy);
-        SendAndReport(tx, n + copy);
     }
 }
 

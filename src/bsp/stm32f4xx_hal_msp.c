@@ -23,6 +23,18 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
         gpio.Alternate = DEBUG_UART_AF;
         HAL_GPIO_Init(DEBUG_UART_GPIO_PORT, &gpio);
     }
+    else if (huart->Instance == EPS_UART)
+    {
+        EPS_UART_CLK_ENABLE();
+        EPS_UART_GPIO_CLK_ENABLE();
+
+        gpio.Pin       = EPS_UART_RX_PIN | EPS_UART_TX_PIN;
+        gpio.Mode      = GPIO_MODE_AF_PP;
+        gpio.Pull      = GPIO_PULLUP;      /* idle-high line; no noise if the EPS is absent */
+        gpio.Speed     = GPIO_SPEED_FREQ_VERY_HIGH;
+        gpio.Alternate = EPS_UART_AF;
+        HAL_GPIO_Init(EPS_UART_GPIO_PORT, &gpio);
+    }
 }
 
 void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)
@@ -55,6 +67,11 @@ void HAL_SPI_MspDeInit(SPI_HandleTypeDef *hspi)
 
 void HAL_UART_MspDeInit(UART_HandleTypeDef *huart)
 {
+    if (huart->Instance == EPS_UART)
+    {
+        EPS_UART_CLK_DISABLE();
+        HAL_GPIO_DeInit(EPS_UART_GPIO_PORT, EPS_UART_RX_PIN | EPS_UART_TX_PIN);
+    }
     if (huart->Instance == DEBUG_UART)
     {
         DEBUG_UART_CLK_DISABLE();

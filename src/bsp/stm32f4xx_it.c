@@ -5,6 +5,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "comm.h"
+#include "console.h"
+#include "eps_uart.h"
 
 extern void xPortSysTickHandler(void);
 
@@ -19,6 +21,18 @@ void DebugMon_Handler(void)   {}
 void EXTI2_IRQHandler(void)
 {
     HAL_GPIO_EXTI_IRQHandler(RADIO_DIO0_PIN);
+}
+
+/* Debug UART (USART3) receive: console characters */
+void USART3_IRQHandler(void)
+{
+    console_irq();
+}
+
+/* EPS link (UART8) receive */
+void UART8_IRQHandler(void)
+{
+    eps_uart_irq();
 }
 
 /* Called by the HAL for every EXTI line that fired */

@@ -25,35 +25,58 @@ first time you build.
 
 ## 2. Project layout
 
+Code is split **by subsystem**: `include/<subsystem>/` holds the headers,
+`src/<subsystem>/` the sources. `platformio.ini` adds every `include/<subsystem>/`
+folder to the include path, so a file just writes `#include "eps_handler.h"`.
+To add a subsystem (e.g. ADCS): create `include/adcs/` + `src/adcs/` and add
+`-I$PROJECT_INCLUDE_DIR/adcs` to `build_flags`.
+
 ```
 .
-├── platformio.ini              # Build settings (board, framework, upload, monitor)
+├── platformio.ini              # Build settings (board, framework, include paths, upload)
+├── Makefile                    # Shortcuts: build, upload, clean, monitor, test-host
 ├── boards/
 │   └── custom_f429zi.json      # Board definition: STM32F429ZI, 2 MB flash, 192 KB RAM
-├── include/
+├── include/                    # Board-level configuration
 │   ├── board.h                 # ← Pins & clock source for OUR board (edit here)
 │   ├── main.h
 │   ├── FreeRTOSConfig.h        # FreeRTOS settings: heap size, tick rate, priorities
-│   ├── radio_config.h          # ← Radio link settings (frequency, bit rate, sync word ...)
-│   ├── radio.h                 # C interface to the radio (RadioLib inside)
-│   ├── radio_hw.h              # Low-level SPI / pin access to the SX1278
-│   ├── comm.h                  # ← comm_send() / comm_receive(): use these to talk to the GS
-│   └── stm32f4xx_hal_conf.h    # HAL modules enabled (SPI, I2C, CAN, TIM ...)
+│   ├── stm32f4xx_hal_conf.h    # HAL modules enabled (SPI, UART ...)
+│   ├── obc/                    # OBC core services
+│   │   ├── datapool.h          # ← Latest telemetry of every subsystem (dp_eps_t ...)
+│   │   ├── console.h           # Menu / commands on the debug UART
+│   │   └── debug_log.h         # dbg_printf(): thread-safe printing
+│   ├── comm/                   # Radio transponder (RFM98PW = SX1278)
+│   │   ├── radio_config.h      # ← Radio link settings (frequency, bit rate, sync word ...)
+│   │   ├── radio.h             # C interface to the radio (RadioLib inside)
+│   │   ├── radio_hw.h          # Low-level SPI / pin access to the SX1278
+│   │   └── comm.h              # comm_send() / comm_receive(): raw radio packets
+│   ├── tctm/                   # Ground commands (TC) and telemetry (TM)
+│   │   ├── tc_frame.h          # ← Frame format, command types, NACK codes (= ground ICD)
+│   │   └── tc_handler.h        # "tc" task: executes ground commands, HK beacon
+│   └── eps/                    # Electrical Power System
+│       ├── eps_handler.h       # ← EPS task (1 s) + eps_set_output()
+│       └── eps_uart.h          # UART8 byte link to the EPS
 ├── src/
-│   ├── main.c                  # Clock setup, GPIO, UART, FreeRTOS tasks
-│   ├── stm32f4xx_hal_msp.c     # Pin / clock setup for each peripheral
-│   ├── radio_hw.c              # SPI1 driver, reset, self-test
-│   ├── radio_hal.cpp/.hpp      # Adapter: runs RadioLib on radio_hw + FreeRTOS
-│   ├── radio.cpp               # Configures the SX1278 with RadioLib
-│   ├── radio_verify.c          # Reads the configuration back and checks it
-│   ├── comm.c                  # "comm" task: owns the radio, DIO0 interrupt, RX queue
-│   └── stm32f4xx_it.c          # Interrupt handlers (SysTick, faults)
+│   ├── main.c                  # Clock setup, GPIO, UART, start-up tests, task creation
+│   ├── bsp/                    # Board support (STM32 HAL glue)
+│   │   ├── stm32f4xx_hal_msp.c # Pin / clock setup for each peripheral
+│   │   └── stm32f4xx_it.c      # Interrupt handlers (SysTick, faults, UART, EXTI)
+│   ├── obc/                    # datapool.c, console.c, debug_log.c
+│   ├── comm/                   # radio_hw.c, radio_hal.cpp/.hpp, radio.cpp,
+│   │                           # radio_verify.c, comm.c ("comm" task, owns the radio)
+│   ├── tctm/                   # tc_frame.c (pure C, host-tested), tc_handler.c ("tc" task)
+│   └── eps/                    # eps_handler.c ("eps" task), eps_uart.c (UART8 driver)
+├── docs/
+│   └── GROUND_EPS_ICD.md       # For the ground team: radio settings, frames, EPS commands
+├── tools/
+│   └── tusat_gs.py             # Ground tool: build commands, decode replies / beacons
+├── test/
+│   └── host/tc_frame_test.c    # Runs on the PC: make test-host
 ├── lib/
 │   └── FreeRTOS/               # FreeRTOS kernel V10.3.1 (Cortex-M4F port, heap_4)
-├── scripts/
-│   └── extra_flags.py          # FPU flags for the linker; no exceptions/RTTI for C++
-├── test/                       # Unit tests (pio test)
-└── Makefile                    # Shortcuts for the PlatformIO CLI
+└── scripts/
+    └── extra_flags.py          # FPU flags for the linker; no exceptions/RTTI for C++
 ```
 
 ---
@@ -128,17 +151,17 @@ Pins from the [OBC + Commu docs](https://northbangkokspace.github.io/tusat-docs/
 | DIO1 … DIO4 | PF3, PF4, PE3, PE4 | Not used yet |
 
 At start-up the firmware:
-1. runs a radio self-test (`radio_hw_self_test()` in [`src/radio_hw.c`](src/radio_hw.c)),
-2. configures the radio with **RadioLib 8.0.0** (`radio_init()` in [`src/radio.cpp`](src/radio.cpp)),
-3. reads every setting back and compares it with [`include/radio_config.h`](include/radio_config.h)
+1. runs a radio self-test (`radio_hw_self_test()` in [`src/comm/radio_hw.c`](src/comm/radio_hw.c)),
+2. configures the radio with **RadioLib 8.0.0** (`radio_init()` in [`src/comm/radio.cpp`](src/comm/radio.cpp)),
+3. reads every setting back and compares it with [`include/comm/radio_config.h`](include/comm/radio_config.h)
    (`radio_verify_config()`).
 
 None of this transmits. After that, the `comm` task puts the radio in receive
-mode, and the `radiodemo` task **transmits** every 4 s: a 2 s unmodulated
-carrier (diagnostic, easy to spot on a waterfall), then a beacon packet
-`TUSAT OBC beacon #n`. It also echoes every packet it receives
-(see [Sending and receiving](#sending-and-receiving)). To send beacons only,
-set `DIAG_CARRIER_MS` to `0` in [`src/main.c`](src/main.c).
+mode and the `tc` task handles ground commands (PING, EPS_GET_TM,
+EPS_SET_OUTPUT). The OBC **transmits** the reply to every valid command and an
+**HK_EPS beacon every 30 s** (`hk off` on the debug console stops the beacon
+until the next reset). Frame format and commands for the ground team:
+[`docs/GROUND_EPS_ICD.md`](docs/GROUND_EPS_ICD.md).
 
 > ⚠️ Always connect the antenna (or a 50 Ω dummy load) before powering the board.
 
@@ -221,7 +244,76 @@ With either clock source the system clock is **168 MHz**. The APB1 bus runs at
 
 ---
 
-## 6. FreeRTOS
+## 6. EPS handler, datapool and console
+
+### EPS link
+
+| | |
+|---|---|
+| UART | **UART8**: RX = PE0, TX = PE1, 115200 8N1 (PC104 "EPS TX/RX") |
+| Frames | KISS: `C0 00 CMD [PARAM…] C0`, built and decoded by `../tusat-fsw/libs/common` (`kiss.c`, `eps_proto.c`) |
+| Docs | <https://northbangkokspace.github.io/tusat-docs/subsystems/eps/> |
+
+Replies, as measured on the real EPS (they differ from what `eps_parse_response()`
+in `tusat-fsw` expects, so `eps_handler.c` checks them itself):
+
+| Request | Reply |
+|---|---|
+| `GET_OUTPUT ch` (`C0 00 03 ch C0`) | `C0 00 89 state ch C0` |
+| `GET_ADM1177 ch` | `C0 00 89 mV_lo mV_hi mA_lo mA_hi ch C0` |
+| `GET_TEMP_BAT ch` | `C0 00 89 <float32 LE> C0` (no channel byte) |
+
+The reply CMD is always `0x89`. A reply with the wrong length or channel is counted
+as `mismatched` and skipped.
+
+`platformio.ini` uses `lib_extra_dirs = ../tusat-fsw/libs`, so **the `tusat-fsw`
+repository must sit next to this one** (`~/tusat/tusat-fsw`).
+
+### The `eps` task (every 1 s)
+
+1. Executes queued switch commands (`eps_set_output()`), then reads the output
+   state back to confirm.
+2. Polls: ON/OFF state and ADM1177 voltage/current of outputs CH0–CH5, and
+   battery temperatures 0–1 (14 requests, 60 ms timeout each).
+   INA226 (solar/battery inputs) is not polled yet.
+3. Writes everything to the datapool and, every 5 s, prints a summary.
+
+If the EPS does not answer for 3 cycles, the link is marked **DOWN** and only one
+probe request is sent per cycle until it answers again.
+
+| Channel | Use | Notes |
+|---|---|---|
+| CH0 | OBC | **Switching it off is refused** (the OBC would cut its own power) |
+| CH1 | ADCS | |
+| CH2 | Payload | |
+| CH3–CH5 | not assigned yet | |
+
+### Datapool
+
+```c
+#include "datapool.h"
+dp_eps_t eps;
+if (datapool_read_eps(&eps) && eps.out_state[2].valid && eps.out_state[2].on) { ... }
+```
+
+Each value has a `valid` flag (false = never received, or the last request
+failed). `updated_ms` is when the record was last written; `link_up`,
+`timeouts`, `bad_frames` and the latency fields describe the link.
+
+### Debug console
+
+Open the debug UART (`make monitor`), type a command and press Enter:
+
+| Command | Does |
+|---|---|
+| `help` | List the commands |
+| `status` | Full EPS report from the datapool |
+| `eps on <ch>` | Switch output `<ch>` (0–5) on, e.g. `eps on 2` = Payload |
+| `eps off <ch>` | Switch it off (`eps off 0` is refused) |
+
+---
+
+## 7. FreeRTOS
 
 Settings are in [`include/FreeRTOSConfig.h`](include/FreeRTOSConfig.h).
 
@@ -236,6 +328,13 @@ Settings are in [`include/FreeRTOSConfig.h`](include/FreeRTOSConfig.h).
 function must have an NVIC priority of **5 to 15**. Priorities 0–4 are never
 blocked by FreeRTOS, but they must not call FreeRTOS at all.
 
+**Before the scheduler starts:** creating the first FreeRTOS object (queue,
+mutex, task) masks interrupts until `vTaskStartScheduler()`. The HAL tick
+stops, so `HAL_Delay()` hangs forever after that point. In `main()`, all
+hardware tests that wait come first, and FreeRTOS objects are created after them.
+
+**Printing from tasks:** use `dbg_printf()` (thread-safe), not `printf()`.
+
 **Inside tasks:** use `vTaskDelay()` / `vTaskDelayUntil()` instead of
 `HAL_Delay()`. `HAL_Delay()` keeps the CPU busy and blocks lower-priority tasks.
 
@@ -246,7 +345,7 @@ call `uxTaskGetStackHighWaterMark()`.
 
 ---
 
-## 7. Debugging
+## 8. Debugging
 
 The project is set up for on-chip debugging through the ST-Link:
 
@@ -257,7 +356,7 @@ PlatformIO creates `.vscode/launch.json` automatically.
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Problem | What to check |
 |---|---|
@@ -269,4 +368,6 @@ PlatformIO creates `.vscode/launch.json` automatically.
 | Program stops in `Error_Handler()` | Usually a clock setup failure. With `BOARD_USE_HSE 1`, check the crystal, or set it to `0` to test with the internal oscillator. |
 | `radio_init()` returns a negative number | RadioLib error code. Look it up in `.pio/libdeps/f429zi/RadioLib/src/TypeDef.h` (e.g. `-2` = chip not found) |
 | `[radio] CONFIG CHECK FAILED` | The line marked `MISMATCH` shows which setting differs from `radio_config.h` |
+| `[eps] link DOWN` | The EPS does not answer on UART8. Check the PC104 connection, that the EPS is powered, and that EPS TX goes to PE0 and EPS RX to PE1. `timeouts` counts requests without a reply; `bad` counts replies that did not decode. Set `EPS_TRACE_FIRST_CYCLE 1` in `eps_handler.c` to print raw request/reply bytes |
+| Firmware hangs in `HAL_Delay()` at start-up | A FreeRTOS object was created before a hardware test that waits. See [FreeRTOS](#7-freertos) |
 | `[radio] SELF-TEST FAILED` | Code 4 (`RADIO_HW_ERR_VERSION`) with version `0x00`/`0xFF`: no SPI reply. Check radio power, NSS/SCK/MISO/MOSI wiring and that RST is high. Code 5 (`RADIO_HW_ERR_READBACK`): MOSI or NSS problem |

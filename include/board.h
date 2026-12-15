@@ -26,6 +26,24 @@
 #define DEBUG_UART_RX_PIN    GPIO_PIN_9
 #define DEBUG_UART_AF        GPIO_AF7_USART3
 #define DEBUG_UART_GPIO_CLK_ENABLE() __HAL_RCC_GPIOD_CLK_ENABLE()
+#define DEBUG_UART_IRQn      USART3_IRQn      /* RX interrupt for the debug console */
+
+/* ---- EPS link (UART8 on the PC104 bus: RX = PE0, TX = PE1, 115200 8N1) ----
+ * Source: https://northbangkokspace.github.io/tusat-docs/subsystems/eps/
+ * and OBC_Poll_EPS.ino (HardwareSerial epsSerial(PE0, PE1)).            */
+#define EPS_UART             UART8
+#define EPS_UART_BAUD        115200U
+#define EPS_UART_CLK_ENABLE()  __HAL_RCC_UART8_CLK_ENABLE()
+#define EPS_UART_CLK_DISABLE() __HAL_RCC_UART8_CLK_DISABLE()
+#define EPS_UART_GPIO_PORT   GPIOE
+#define EPS_UART_RX_PIN      GPIO_PIN_0
+#define EPS_UART_TX_PIN      GPIO_PIN_1
+#define EPS_UART_AF          GPIO_AF8_UART8
+#define EPS_UART_GPIO_CLK_ENABLE() __HAL_RCC_GPIOE_CLK_ENABLE()
+#define EPS_UART_IRQn        UART8_IRQn
+
+/* UART RX interrupts call FreeRTOS ...FromISR(): priority must be 5..15 */
+#define UART_RX_IRQ_PRIORITY 6u
 
 /* ---- Radio transponder: RFM98PW (Semtech SX1278) on SPI1 ----------
  * Source: https://northbangkokspace.github.io/tusat-docs/subsystems/obc-commu/

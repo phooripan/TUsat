@@ -21,14 +21,14 @@ extern "C" {
 /* #define HAL_ADC_MODULE_ENABLED   */
 /* #define HAL_CAN_MODULE_ENABLED   */
 /* #define HAL_I2C_MODULE_ENABLED   */
-/* #define HAL_SPI_MODULE_ENABLED   */
+#define HAL_SPI_MODULE_ENABLED
 /* #define HAL_TIM_MODULE_ENABLED   */
 /* #define HAL_IWDG_MODULE_ENABLED  */
 /* #define HAL_RTC_MODULE_ENABLED   */
 
 /* ---------------------------- Oscillator values --------------------- */
 #if !defined(HSE_VALUE)
-#define HSE_VALUE             8000000U   /* external crystal frequency (Hz) */
+#define HSE_VALUE             16000000U  /* external crystal frequency (Hz): 16 MHz on the OBC board */
 #endif
 #if !defined(HSE_STARTUP_TIMEOUT)
 #define HSE_STARTUP_TIMEOUT   100U       /* ms */

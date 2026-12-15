@@ -25,6 +25,34 @@ void HAL_UART_MspInit(UART_HandleTypeDef *huart)
     }
 }
 
+void HAL_SPI_MspInit(SPI_HandleTypeDef *hspi)
+{
+    GPIO_InitTypeDef gpio = {0};
+
+    if (hspi->Instance == RADIO_SPI)
+    {
+        RADIO_SPI_CLK_ENABLE();
+        RADIO_GPIO_CLK_ENABLE();
+
+        gpio.Pin       = RADIO_SPI_SCK_PIN | RADIO_SPI_MISO_PIN | RADIO_SPI_MOSI_PIN;
+        gpio.Mode      = GPIO_MODE_AF_PP;
+        gpio.Pull      = GPIO_NOPULL;
+        gpio.Speed     = GPIO_SPEED_FREQ_HIGH;
+        gpio.Alternate = RADIO_SPI_AF;
+        HAL_GPIO_Init(RADIO_SPI_GPIO_PORT, &gpio);
+    }
+}
+
+void HAL_SPI_MspDeInit(SPI_HandleTypeDef *hspi)
+{
+    if (hspi->Instance == RADIO_SPI)
+    {
+        RADIO_SPI_CLK_DISABLE();
+        HAL_GPIO_DeInit(RADIO_SPI_GPIO_PORT,
+                        RADIO_SPI_SCK_PIN | RADIO_SPI_MISO_PIN | RADIO_SPI_MOSI_PIN);
+    }
+}
+
 void HAL_UART_MspDeInit(UART_HandleTypeDef *huart)
 {
     if (huart->Instance == DEBUG_UART)

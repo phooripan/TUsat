@@ -1,0 +1,8 @@
+{
+  "name": "FreeRTOS-Kernel",
+  "version": "10.3.1",
+  "description": "FreeRTOS kernel V10.3.1 (from STM32CubeF4): GCC ARM_CM4F port + heap_4. Configured by include/FreeRTOSConfig.h in the project.",
+  "license": "MIT",
+  "frameworks": "stm32cube",
+  "platforms": "ststm32"
+}

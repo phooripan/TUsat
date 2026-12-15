@@ -1,0 +1,26 @@
+{
+  "build": {
+    "core": "stm32",
+    "cpu": "cortex-m4",
+    "extra_flags": "-DSTM32F4 -DSTM32F429xx -DSTM32F429ZI",
+    "f_cpu": "168000000L",
+    "mcu": "stm32f429zit6",
+    "product_line": "STM32F429xx"
+  },
+  "debug": {
+    "default_tools": ["stlink"],
+    "jlink_device": "STM32F429ZI",
+    "openocd_target": "stm32f4x",
+    "svd_path": "STM32F429x.svd"
+  },
+  "frameworks": ["stm32cube", "cmsis"],
+  "name": "Custom STM32F429ZI board",
+  "upload": {
+    "maximum_ram_size": 196608,
+    "maximum_size": 2097152,
+    "protocol": "stlink",
+    "protocols": ["stlink", "jlink", "cmsis-dap", "blackmagic"]
+  },
+  "url": "https://www.st.com/en/microcontrollers-microprocessors/stm32f429zi.html",
+  "vendor": "Custom"
+}
